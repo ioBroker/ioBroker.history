@@ -9,6 +9,7 @@ const adapter_core_1 = require("@iobroker/adapter-core"); // Get common adapter 
 const aggregate_1 = require("@iobroker/aggregate");
 const getHistory_1 = require("./lib/getHistory");
 const help_1 = require("./lib/help");
+const health_1 = require("./lib/health");
 const rawEntries_1 = require("./lib/rawEntries");
 const standardHistory_1 = require("./lib/standardHistory");
 const deleteRequests_1 = require("./lib/deleteRequests");
@@ -96,6 +97,13 @@ class HistoryAdapter extends adapter_core_1.Adapter {
     /** getHistory requests that wait for a free slot */
     queryQueue = [];
     lastQueueInfo = 0;
+    /** Writing the history files fails, for the system health of admin; `null` once a write works */
+    storeFailure = null;
+    /**
+     * The history files that could not be read, for the system health of admin. With the time of the file then: a file
+     * that was changed since (repaired, overwritten) or deleted is no longer reported, it is checked again when read.
+     */
+    corruptFiles = new Map();
     constructor(options = {}) {
         super({
             ...options,
@@ -392,6 +400,56 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         }
         callback?.();
     }
+    /**
+     * Remember a history file that cannot be read, for the system health of admin
+     *
+     * @param file the full path of the file
+     * @param id the state the file belongs to
+     * @param error why it cannot be read
+     */
+    noteCorruptFile(file, id, error) {
+        let mtimeMs;
+        try {
+            mtimeMs = node_fs_1.default.statSync(file).mtimeMs;
+        }
+        catch {
+            // gone already
+            return;
+        }
+        // bounded: admin takes at most 20 findings anyway
+        if (!this.corruptFiles.has(file) && this.corruptFiles.size >= 100) {
+            const oldest = this.corruptFiles.keys().next().value;
+            if (oldest !== undefined) {
+                this.corruptFiles.delete(oldest);
+            }
+        }
+        const text = error instanceof Error ? error.message : String(error);
+        this.corruptFiles.set(file, { id, error: text, mtimeMs });
+    }
+    /** What the system health of admin gets: from memory, and only the time of the files known to be broken */
+    healthInput() {
+        const corruptFiles = [];
+        for (const [file, entry] of this.corruptFiles) {
+            let mtimeMs;
+            try {
+                mtimeMs = node_fs_1.default.statSync(file).mtimeMs;
+            }
+            catch {
+                // deleted
+            }
+            if (mtimeMs !== entry.mtimeMs) {
+                // deleted, repaired or overwritten: checked again when it is read the next time
+                this.corruptFiles.delete(file);
+                continue;
+            }
+            corruptFiles.push({
+                file: file.startsWith(this.config.storeDir) ? file.substring(this.config.storeDir.length) : file,
+                id: entry.id,
+                error: entry.error,
+            });
+        }
+        return { storeFailed: this.storeFailure, corruptFiles };
+    }
     processMessage(msg) {
         if (msg.command === 'help') {
             // what the instance answers, for AI agents and script authors
@@ -401,6 +459,12 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         }
         else if (msg.command === 'features') {
             this.sendTo(msg.from, msg.command, { supportedFeatures: ['update', 'delete', 'deleteRange', 'deleteAll', 'storeState'] }, msg.callback);
+        }
+        else if (msg.command === 'getHealth') {
+            // the system health of admin: from what the adapter knows, without reading the files
+            if (msg.callback) {
+                this.sendTo(msg.from, msg.command, (0, health_1.healthFindings)(this.healthInput()), msg.callback);
+            }
         }
         else if (msg.command === 'update') {
             this.updateState(msg);
@@ -598,6 +662,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         }
         catch (err) {
             this.log.error(`Could not create Storage directory: ${err}`);
+            this.storeFailure = (0, health_1.noteStoreFailed)(this.storeFailure, this.config.storeDir, err, 0);
         }
         this.getObjectView('system', 'custom', {}, (err, doc) => {
             let count = 0;
@@ -966,6 +1031,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             }
             catch (err) {
                 this.log.error(`Cannot read file ${file}: ${err}`);
+                if ((0, health_1.isCorruptError)(err)) {
+                    this.noteCorruptFile(file, id, err);
+                }
             }
         }
         try {
@@ -974,9 +1042,11 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 node_fs_1.default.mkdirSync(this.config.storeDir + day);
             }
             node_fs_1.default.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+            this.storeFailure = null;
         }
         catch (ex) {
             this.log.error(`Cannot store file ${file}: ${ex}`);
+            this.storeFailure = (0, health_1.noteStoreFailed)(this.storeFailure, this.config.storeDir, ex, data.length);
         }
         if (states.length) {
             this.appendFile(id, states);
@@ -1128,6 +1198,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                         }
                         catch (e) {
                             console.log(`Cannot parse file ${file}: ${e.message}`);
+                            if ((0, health_1.isCorruptError)(e)) {
+                                this.noteCorruptFile(file, id, e);
+                            }
                         }
                     }
                 }
@@ -1677,6 +1750,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                     }
                     catch (error) {
                         this.log.error(`Cannot process file "${file}": ${error}`);
+                        if ((0, health_1.isCorruptError)(error)) {
+                            this.noteCorruptFile(file, id, error);
+                        }
                     }
                 }
             }
@@ -1791,6 +1867,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 }
                 catch (error) {
                     this.log.error(`Cannot process file "${entry.file}": ${error}`);
+                    if ((0, health_1.isCorruptError)(error)) {
+                        this.noteCorruptFile(entry.file, id, error);
+                    }
                 }
             });
         }
@@ -2088,6 +2167,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 // the requested page is always complete, even far behind the counted entries
                 maxEntries: noTotal ? offset + limit : Math.max(MAX_RAW_SCAN_ENTRIES, offset + limit),
                 log: this.log,
+                onCorrupt: (file, error) => this.noteCorruptFile(file, id, error),
             }));
         }
         catch (err) {
@@ -2122,6 +2202,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                     sort: query.start === undefined ? 'desc' : 'asc',
                     maxEntries: query.count,
                     log: this.log,
+                    onCorrupt: (file, error) => this.noteCorruptFile(file, id, error),
                 });
                 return Promise.resolve(entries.slice(0, query.count));
             },
@@ -2293,6 +2374,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 catch (err) {
                     // a broken file still occupies the disk, so it stays in the list
                     this.log.warn(`Cannot read file "${path}": ${err}`);
+                    if ((0, health_1.isCorruptError)(err)) {
+                        this.noteCorruptFile(path, stat.id, err);
+                    }
                 }
             }
         }

@@ -17,6 +17,7 @@ export const COMMANDS: { command: string; write: boolean; standard?: string }[] 
     { command: 'getRawEntries', write: false },
     { command: 'getDpStatistics', write: false },
     { command: 'features', write: false },
+    { command: 'getHealth', write: false },
     { command: 'enableHistory', write: true },
     { command: 'disableHistory', write: true },
     { command: 'storeState', write: true },
@@ -91,6 +92,7 @@ ioBroker (family history): the same names, parameters and answers in history, sq
 - cleanupOrphaned {scope?: {objectMissing? (default true), loggingDisabled? (default false)}, confirm?}: the
   values of states that are not logged any more. Without confirm: true only the preview {dryRun: true,
   datapoints, values, bytes, items}; with confirm: true it deletes their files and adds {deleted, failed}.
+- getHealth {lang}: sent by admin for its system health, not for agents.
 - stopInstance: sent by js-controller before it stops the instance, not for agents.
 
 How to talk to the user:

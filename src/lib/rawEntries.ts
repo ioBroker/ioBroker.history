@@ -24,6 +24,8 @@ export interface RawScanOptions {
     /** Once at least this many entries were found, no further day is read */
     maxEntries: number;
     log?: { warn(message: string): void };
+    /** Called for a file whose content is broken: not valid JSON or not a list of entries */
+    onCorrupt?: (file: string, error: string) => void;
 }
 
 export interface RawScanResult {
@@ -98,10 +100,14 @@ export function readRawEntries(options: RawScanOptions): RawScanResult {
             data = JSON.parse(fs.readFileSync(file, 'utf8'));
         } catch (err) {
             options.log?.warn(`Cannot read file "${file}": ${err}`);
+            if (err instanceof SyntaxError) {
+                options.onCorrupt?.(file, err.message);
+            }
             continue;
         }
         if (!Array.isArray(data)) {
             options.log?.warn(`File "${file}" does not contain an array of entries`);
+            options.onCorrupt?.(file, 'The file does not contain a list of values');
             continue;
         }
         lastDay = day;
