@@ -4,6 +4,7 @@ import { Adapter, type AdapterOptions, getAbsoluteDefaultDataDir } from '@iobrok
 import { beautify, parseIntervalBorders } from '@iobroker/aggregate';
 import { ts2day, getFilenameForID, getSafeId } from './lib/getHistory';
 import { COMMANDS, HELP } from './lib/help';
+import { healthFindings, isCorruptError, noteStoreFailed, type HealthInput, type StoreFailure } from './lib/health';
 import { readRawEntries } from './lib/rawEntries';
 import { aggregate, lastChange, type StandardAnswer, type ValueSource } from './lib/standardHistory';
 import { deleteRangeProblem, parseDeleteRequests, type DeleteRange } from './lib/deleteRequests';
@@ -148,6 +149,13 @@ class HistoryAdapter extends Adapter {
     /** getHistory requests that wait for a free slot */
     private queryQueue: { msg: ioBroker.Message; options: InternalHistoryOptions; startTime: number }[] = [];
     private lastQueueInfo = 0;
+    /** Writing the history files fails, for the system health of admin; `null` once a write works */
+    private storeFailure: StoreFailure | null = null;
+    /**
+     * The history files that could not be read, for the system health of admin. With the time of the file then: a file
+     * that was changed since (repaired, overwritten) or deleted is no longer reported, it is checked again when read.
+     */
+    private readonly corruptFiles = new Map<string, { id: string; error: string; mtimeMs: number }>();
 
     public constructor(options: Partial<AdapterOptions> = {}) {
         super({
@@ -493,6 +501,56 @@ class HistoryAdapter extends Adapter {
         callback?.();
     }
 
+    /**
+     * Remember a history file that cannot be read, for the system health of admin
+     *
+     * @param file the full path of the file
+     * @param id the state the file belongs to
+     * @param error why it cannot be read
+     */
+    noteCorruptFile(file: string, id: string, error: unknown): void {
+        let mtimeMs: number;
+        try {
+            mtimeMs = fs.statSync(file).mtimeMs;
+        } catch {
+            // gone already
+            return;
+        }
+        // bounded: admin takes at most 20 findings anyway
+        if (!this.corruptFiles.has(file) && this.corruptFiles.size >= 100) {
+            const oldest = this.corruptFiles.keys().next().value;
+            if (oldest !== undefined) {
+                this.corruptFiles.delete(oldest);
+            }
+        }
+        const text = error instanceof Error ? error.message : String(error);
+        this.corruptFiles.set(file, { id, error: text, mtimeMs });
+    }
+
+    /** What the system health of admin gets: from memory, and only the time of the files known to be broken */
+    healthInput(): HealthInput {
+        const corruptFiles: HealthInput['corruptFiles'] = [];
+        for (const [file, entry] of this.corruptFiles) {
+            let mtimeMs: number | undefined;
+            try {
+                mtimeMs = fs.statSync(file).mtimeMs;
+            } catch {
+                // deleted
+            }
+            if (mtimeMs !== entry.mtimeMs) {
+                // deleted, repaired or overwritten: checked again when it is read the next time
+                this.corruptFiles.delete(file);
+                continue;
+            }
+            corruptFiles.push({
+                file: file.startsWith(this.config.storeDir) ? file.substring(this.config.storeDir.length) : file,
+                id: entry.id,
+                error: entry.error,
+            });
+        }
+        return { storeFailed: this.storeFailure, corruptFiles };
+    }
+
     processMessage(msg: ioBroker.Message): void {
         if (msg.command === 'help') {
             // what the instance answers, for AI agents and script authors
@@ -506,6 +564,11 @@ class HistoryAdapter extends Adapter {
                 { supportedFeatures: ['update', 'delete', 'deleteRange', 'deleteAll', 'storeState'] },
                 msg.callback,
             );
+        } else if (msg.command === 'getHealth') {
+            // the system health of admin: from what the adapter knows, without reading the files
+            if (msg.callback) {
+                this.sendTo(msg.from, msg.command, healthFindings(this.healthInput()), msg.callback);
+            }
         } else if (msg.command === 'update') {
             this.updateState(msg);
         } else if (msg.command === 'delete') {
@@ -695,6 +758,7 @@ class HistoryAdapter extends Adapter {
             }
         } catch (err) {
             this.log.error(`Could not create Storage directory: ${err}`);
+            this.storeFailure = noteStoreFailed(this.storeFailure, this.config.storeDir, err, 0);
         }
 
         this.getObjectView('system', 'custom', {}, (err, doc) => {
@@ -1148,6 +1212,9 @@ class HistoryAdapter extends Adapter {
                 data = JSON.parse(fs.readFileSync(file, 'utf8')).concat(data);
             } catch (err) {
                 this.log.error(`Cannot read file ${file}: ${err}`);
+                if (isCorruptError(err)) {
+                    this.noteCorruptFile(file, id, err);
+                }
             }
         }
 
@@ -1157,8 +1224,10 @@ class HistoryAdapter extends Adapter {
                 fs.mkdirSync(this.config.storeDir + day);
             }
             fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+            this.storeFailure = null;
         } catch (ex) {
             this.log.error(`Cannot store file ${file}: ${ex}`);
+            this.storeFailure = noteStoreFailed(this.storeFailure, this.config.storeDir, ex, data.length);
         }
 
         if (states.length) {
@@ -1339,6 +1408,9 @@ class HistoryAdapter extends Adapter {
                             }
                         } catch (e) {
                             console.log(`Cannot parse file ${file}: ${e.message}`);
+                            if (isCorruptError(e)) {
+                                this.noteCorruptFile(file, id, e);
+                            }
                         }
                     }
                 } catch (e) {
@@ -2007,6 +2079,9 @@ class HistoryAdapter extends Adapter {
                         }
                     } catch (error) {
                         this.log.error(`Cannot process file "${file}": ${error}`);
+                        if (isCorruptError(error)) {
+                            this.noteCorruptFile(file, id, error);
+                        }
                     }
                 }
             }
@@ -2124,6 +2199,9 @@ class HistoryAdapter extends Adapter {
                     }
                 } catch (error) {
                     this.log.error(`Cannot process file "${entry.file}": ${error}`);
+                    if (isCorruptError(error)) {
+                        this.noteCorruptFile(entry.file, id, error);
+                    }
                 }
             });
         }
@@ -2474,6 +2552,7 @@ class HistoryAdapter extends Adapter {
                 // the requested page is always complete, even far behind the counted entries
                 maxEntries: noTotal ? offset + limit : Math.max(MAX_RAW_SCAN_ENTRIES, offset + limit),
                 log: this.log,
+                onCorrupt: (file, error) => this.noteCorruptFile(file, id, error),
             }));
         } catch (err) {
             this.log.error(`Cannot read the entries of ${id}: ${err}`);
@@ -2517,6 +2596,7 @@ class HistoryAdapter extends Adapter {
                     sort: query.start === undefined ? 'desc' : 'asc',
                     maxEntries: query.count,
                     log: this.log,
+                    onCorrupt: (file, error) => this.noteCorruptFile(file, id, error),
                 });
                 return Promise.resolve(entries.slice(0, query.count));
             },
@@ -2702,6 +2782,9 @@ class HistoryAdapter extends Adapter {
                 } catch (err) {
                     // a broken file still occupies the disk, so it stays in the list
                     this.log.warn(`Cannot read file "${path}": ${err}`);
+                    if (isCorruptError(err)) {
+                        this.noteCorruptFile(path, stat.id, err);
+                    }
                 }
             }
         }

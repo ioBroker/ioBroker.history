@@ -70,10 +70,14 @@ function readRawEntries(options) {
         }
         catch (err) {
             options.log?.warn(`Cannot read file "${file}": ${err}`);
+            if (err instanceof SyntaxError) {
+                options.onCorrupt?.(file, err.message);
+            }
             continue;
         }
         if (!Array.isArray(data)) {
             options.log?.warn(`File "${file}" does not contain an array of entries`);
+            options.onCorrupt?.(file, 'The file does not contain a list of values');
             continue;
         }
         lastDay = day;
