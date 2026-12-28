@@ -266,7 +266,11 @@ class HistoryAdapter extends Adapter {
 
             unload: (callback: () => void) => this.finish(callback),
 
-            ready: () => this.main(),
+            ready: async (): Promise<void> => {
+                // On the slave of a redundant pair everything is loaded, but only the master writes the files
+                await (this as { redundancy?: { whenActive?: () => Promise<void> } }).redundancy?.whenActive?.();
+                await this.main();
+            },
 
             message: (obj: ioBroker.Message) => this.processMessage(obj),
         });

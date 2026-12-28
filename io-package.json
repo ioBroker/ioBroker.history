@@ -189,6 +189,13 @@
       "config": "json",
       "custom": "json"
     },
+    "redundancy": {
+      "supportedModes": [
+        "cold",
+        "warm"
+      ],
+      "mode": "warm"
+    },
     "connectionType": "none",
     "dataSource": "push",
     "tier": 1,

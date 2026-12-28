@@ -191,7 +191,11 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 this.pushHistory(id, state);
             },
             unload: (callback) => this.finish(callback),
-            ready: () => this.main(),
+            ready: async () => {
+                // On the slave of a redundant pair everything is loaded, but only the master writes the files
+                await this.redundancy?.whenActive?.();
+                await this.main();
+            },
             message: (obj) => this.processMessage(obj),
         });
     }
