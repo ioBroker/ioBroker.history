@@ -17,6 +17,13 @@ This adapter saves state history in a two-staged process.
 * [English description](docs/en/README.md)
 * [Deutsche Beschreibung](docs/de/README.md)
 
+## Redundant pair of js-controller
+In a [redundant pair](https://github.com/ioBroker/ioBroker.js-controller/blob/master/doc/redundancy.md) the instance also runs on the second host. js-controller copies the files with the values to it, and the instance there keeps the changes of the last 20 minutes in memory. If the master fails, the new one reads which values the files have, and adds the missing ones. So no value is lost, although up to `maxLength` values of each datapoint were only in the memory of the master.
+
+Two cases with a gap remain:
+- The second host was started less than 11 minutes before the failure. Then it does not know all changes, and the time before is closed with `null`, as after a restart of the instance.
+- Values that a script writes with `storeState` only reach the master, until they are in the files.
+
 ## Messages for scripts and AI agents
 `sendTo('history.0', 'help', {})` answers `{help, commands}`: a description of all messages (`getHistory`, `storeState`, `delete` ...) for AI agents (e.g. ioBroker.pi-agent) and script authors, and the list of all commands with `write: true` for the ones that change something.
 
@@ -32,7 +39,8 @@ This adapter saves state history in a two-staged process.
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Documentation: described all options of `enableHistory`, `debounce` replaced with `debounceTime`/`blockTime` (#338)
-* (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds. If the master fails, the values that were not in the files yet and the ones of the last 10 seconds are lost, nothing is lost if the role is moved
+* (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds
+* (@GermanBluefox) Redundant pair: after a takeover the new master adds the values that the former one had only in its memory
 
 ### 5.5.0 (2026-11-23)
 * (@GermanBluefox) Added the standard commands of the shared catalog: history.aggregate (one number for a period: min, max, avg, sum, count, delta, first, last, integral, duration) and history.lastChange; getHistory is marked as history.getHistory
