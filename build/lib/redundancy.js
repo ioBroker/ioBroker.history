@@ -1,8 +1,9 @@
 "use strict";
 /**
  * An instance collects values in the memory before it writes them. In a redundant pair of js-controller they would be
- * lost if the master fails. So the instance on the slave remembers the changes of the last minutes, and stores what is
- * missing as soon as its host is the master.
+ * lost if the master fails. So the instances on both hosts write their own files, see `recordStore.ts`. If both have the
+ * same directory on a network drive, only the master writes, and the instance on the slave remembers the changes of the
+ * last minutes, and stores what is missing as soon as its host is the master.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getPair = getPair;

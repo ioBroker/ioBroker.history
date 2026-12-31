@@ -7,6 +7,9 @@ import { COMMANDS, HELP } from './lib/help';
 import { readRawEntries } from './lib/rawEntries';
 import { aggregate, lastChange, type StandardAnswer, type ValueSource } from './lib/standardHistory';
 import { deleteRangeProblem, parseDeleteRequests, type DeleteRange } from './lib/deleteRequests';
+import { writeEntries } from './lib/historyFile';
+import { isOnNetworkDrive } from './lib/networkDrive';
+import { getChange, getDays, HistoryRecordStore } from './lib/recordStore';
 import { getPair, planReplay, removeUnstable, type RememberedChanges } from './lib/redundancy';
 import type { HistoryAdapterConfig, InternalHistoryOptions, IobDataEntry } from './lib/types';
 import {
@@ -27,6 +30,8 @@ const STORE_INTERVAL = 10 * 60000;
  * until they are written, and the one until js-controller has copied the file
  */
 const MAX_MISSING_TIME = STORE_INTERVAL + 60000;
+/** Sender of a message that the instance on the other host of a redundant pair has got. Nobody waits for the answer */
+const OTHER_HOST = 'otherHost';
 
 interface CustomStateConfig {
     enabled: boolean;
@@ -160,6 +165,8 @@ class HistoryAdapter extends Adapter {
     private lastQueueInfo = 0;
     /** Runs while the values are stored that the former master of a redundant pair had only in its memory */
     private storingRemembered: Promise<void> | null = null;
+    /** Each host of a redundant pair has its own files, and js-controller keeps them the same */
+    private isOwnDirectory = false;
 
     public constructor(options: Partial<AdapterOptions> = {}) {
         super({
@@ -291,16 +298,74 @@ class HistoryAdapter extends Adapter {
             unload: (callback: () => void) => this.finish(callback),
 
             ready: async (): Promise<void> => {
-                // On the slave of a redundant pair everything is loaded, but only the master writes the files. The slave
-                // remembers the last changes, as the master has them only in its memory
-                const pair = getPair(this);
-                await pair?.rememberChanges?.();
-                await pair?.whenActive?.();
+                this.prepareStoreDir();
+                await this.prepareForPair();
                 await this.main();
             },
 
             message: (obj: ioBroker.Message) => this.processMessage(obj),
         });
+        const answer = this.sendTo?.bind(this) as (...args: unknown[]) => unknown;
+        this.sendTo = ((to: string, ...args: unknown[]) =>
+            to === OTHER_HOST ? undefined : answer(to, ...args)) as typeof this.sendTo;
+    }
+
+    /** Get the whole path of the directory with the values, with a `/` at the end */
+    prepareStoreDir(): void {
+        this.config.storeDir ||= 'history';
+        this.config.storeDir = this.config.storeDir.replace(/\\/g, '/');
+
+        // remove last "/"
+        if (this.config.storeDir[this.config.storeDir.length - 1] === '/') {
+            this.config.storeDir = this.config.storeDir.substring(0, this.config.storeDir.length - 1);
+        }
+
+        if (this.config.storeDir[0] !== '/' && !this.config.storeDir.match(/^\w:\//)) {
+            this.config.storeDir = dataDir + this.config.storeDir;
+        }
+        this.config.storeDir += '/';
+    }
+
+    /**
+     * On both hosts of a redundant pair the instance writes its own files all the time. Only if both have the same
+     * directory on a network drive, the master alone does it. The slave remembers the last changes then, as the master
+     * has them only in its memory. Without a pair there is nothing to do
+     */
+    async prepareForPair(): Promise<void> {
+        const pair = getPair(this);
+        const isInPair = pair?.role === 'master' || pair?.role === 'slave';
+        this.isOwnDirectory =
+            isInPair &&
+            !!pair.syncRecords &&
+            (!isOnNetworkDrive(`${this.config.storeDir}file`) || !!pair.isHostSpecific?.('storeDir'));
+        if (this.isOwnDirectory) {
+            if (pair?.role === 'slave') {
+                pair.receiveCommands?.();
+                this.log.info('This host is the slave of the redundant pair and writes its own files too');
+            }
+            return;
+        }
+        await pair?.rememberChanges?.();
+        await pair?.whenActive?.();
+    }
+
+    /**
+     * Do what the instance on the other host of a redundant pair was told
+     *
+     * @param change the message
+     * @param change.command its command
+     * @param change.message its data
+     */
+    async applyChange({ command, message }: { command: string; message: any }): Promise<void> {
+        if (command === 'deleteDatapoints') {
+            for (const id of message as string[]) {
+                this._delete(id, { mode: 'all' });
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            await this.removeEmptyDays(getDays(this.config.storeDir).map(day => `${this.config.storeDir}${day}`));
+        } else {
+            this.processMessage({ command, message, from: OTHER_HOST } as ioBroker.Message);
+        }
     }
 
     parseStateConfig(customConfig: CustomStateConfig): void {
@@ -533,6 +598,11 @@ class HistoryAdapter extends Adapter {
             void this.storingRemembered.then(() => this.processMessage(msg));
             return;
         }
+        const change = this.isOwnDirectory && msg.from !== OTHER_HOST ? getChange(msg.command, msg.message) : null;
+        if (change) {
+            getPair(this)?.changeRecords?.(change);
+        }
+
         if (msg.command === 'help') {
             // what the instance answers, for AI agents and script authors
             if (msg.callback) {
@@ -656,7 +726,7 @@ class HistoryAdapter extends Adapter {
         //start
         // set default history if not yet set
         const systemConfig = await this.getForeignObjectAsync('system.config');
-        if (systemConfig && !systemConfig.common?.defaultHistory) {
+        if (systemConfig && !systemConfig.common?.defaultHistory && getPair(this)?.role !== 'slave') {
             systemConfig.common.defaultHistory = this.namespace;
             try {
                 await this.setForeignObject('system.config', systemConfig);
@@ -666,21 +736,9 @@ class HistoryAdapter extends Adapter {
             }
         }
 
-        this.config.storeDir ||= 'history';
-        this.config.storeDir = this.config.storeDir.replace(/\\/g, '/');
         if (this.config.writeNulls === undefined) {
             this.config.writeNulls = true;
         }
-
-        // remove last "/"
-        if (this.config.storeDir[this.config.storeDir.length - 1] === '/') {
-            this.config.storeDir = this.config.storeDir.substring(0, this.config.storeDir.length - 1);
-        }
-
-        if (this.config.storeDir[0] !== '/' && !this.config.storeDir.match(/^\w:\//)) {
-            this.config.storeDir = dataDir + this.config.storeDir;
-        }
-        this.config.storeDir += '/';
 
         this.config.retention = parseInt(this.config.retention as string, 10) || 0;
         if (this.config.retention === -1) {
@@ -728,6 +786,7 @@ class HistoryAdapter extends Adapter {
             this.config.round = null;
         }
 
+        const isNew = !getDays(this.config.storeDir).length;
         try {
             // create directory
             if (!fs.existsSync(this.config.storeDir)) {
@@ -785,7 +844,7 @@ class HistoryAdapter extends Adapter {
                 this.subscribeForeignStates('*');
             }
 
-            const remembered = getPair(this)?.takeChanges?.() ?? {};
+            const remembered = (!this.isOwnDirectory && getPair(this)?.takeChanges?.()) || {};
             for (const id in this.history) {
                 const changes = remembered[this.history[id].realId];
                 if (changes) {
@@ -796,6 +855,18 @@ class HistoryAdapter extends Adapter {
 
             if (this.config.writeNulls) {
                 this.writeNulls();
+            }
+
+            if (this.isOwnDirectory) {
+                getPair(this)?.syncRecords?.(
+                    new HistoryRecordStore({
+                        storeDir: this.config.storeDir,
+                        isNew,
+                        getBuffers: () => this.history,
+                        process: change => this.applyChange(change),
+                        log: this.log,
+                    }),
+                );
             }
 
             // store all buffered data every 10 minutes to not lose the data
@@ -1305,7 +1376,7 @@ class HistoryAdapter extends Adapter {
             if (!fs.existsSync(this.config.storeDir + day)) {
                 fs.mkdirSync(this.config.storeDir + day);
             }
-            fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+            writeEntries(file, data);
         } catch (ex) {
             this.log.error(`Cannot store file ${file}: ${ex}`);
         }
@@ -2152,7 +2223,7 @@ class HistoryAdapter extends Adapter {
                         }
                         if (found) {
                             // save file
-                            fs.writeFileSync(file, JSON.stringify(res, null, 2), 'utf8');
+                            writeEntries(file, res);
                         }
                     } catch (error) {
                         this.log.error(`Cannot process file "${file}": ${error}`);
@@ -2265,7 +2336,7 @@ class HistoryAdapter extends Adapter {
                     if (found) {
                         // save file
                         if (res.length) {
-                            fs.writeFileSync(entry.file, JSON.stringify(res, null, 2), 'utf8');
+                            writeEntries(entry.file, res);
                         } else {
                             // delete file if no data
                             fs.unlinkSync(entry.file);
@@ -2909,6 +2980,23 @@ class HistoryAdapter extends Adapter {
     }
 
     /**
+     * A day directory without files is of no use any more
+     *
+     * @param dirs the directories that may be empty
+     */
+    async removeEmptyDays(dirs: Iterable<string>): Promise<void> {
+        for (const dir of dirs) {
+            try {
+                if (!(await fs.promises.readdir(dir)).length) {
+                    await fs.promises.rmdir(dir);
+                }
+            } catch {
+                // the directory is used again or is already gone
+            }
+        }
+    }
+
+    /**
      * Answer `cleanupOrphaned`: remove the stored values of datapoints nobody logs any more.
      *
      * Without `confirm: true` nothing is deleted and the answer only reports what a confirmed run
@@ -2965,18 +3053,13 @@ class HistoryAdapter extends Adapter {
                 }
             }
 
-            // a day directory without files is of no use any more
-            for (const dir of dirs) {
-                try {
-                    if (!(await fs.promises.readdir(dir)).length) {
-                        await fs.promises.rmdir(dir);
-                    }
-                } catch {
-                    // the directory is used again or is already gone
-                }
-            }
+            await this.removeEmptyDays(dirs);
 
             const removed = victims.filter(victim => !failed.includes(victim.id));
+            if (this.isOwnDirectory && removed.length) {
+                const message = removed.map(({ id }) => id);
+                getPair(this)?.changeRecords?.({ command: 'deleteDatapoints', message });
+            }
             const deleted = {
                 datapoints: removed.length,
                 values: removed.reduce((sum, victim) => sum + victim.count, 0),

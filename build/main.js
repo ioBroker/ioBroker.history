@@ -12,6 +12,9 @@ const help_1 = require("./lib/help");
 const rawEntries_1 = require("./lib/rawEntries");
 const standardHistory_1 = require("./lib/standardHistory");
 const deleteRequests_1 = require("./lib/deleteRequests");
+const historyFile_1 = require("./lib/historyFile");
+const networkDrive_1 = require("./lib/networkDrive");
+const recordStore_1 = require("./lib/recordStore");
 const redundancy_1 = require("./lib/redundancy");
 const statistics_1 = require("./lib/statistics");
 const dataDir = (0, adapter_core_1.getAbsoluteDefaultDataDir)();
@@ -24,6 +27,8 @@ const STORE_INTERVAL = 10 * 60000;
  * until they are written, and the one until js-controller has copied the file
  */
 const MAX_MISSING_TIME = STORE_INTERVAL + 60000;
+/** Sender of a message that the instance on the other host of a redundant pair has got. Nobody waits for the answer */
+const OTHER_HOST = 'otherHost';
 function isEqual(a, b) {
     // Create arrays of property names
     if (a === null || a === undefined || b === null || b === undefined) {
@@ -106,6 +111,8 @@ class HistoryAdapter extends adapter_core_1.Adapter {
     lastQueueInfo = 0;
     /** Runs while the values are stored that the former master of a redundant pair had only in its memory */
     storingRemembered = null;
+    /** Each host of a redundant pair has its own files, and js-controller keeps them the same */
+    isOwnDirectory = false;
     constructor(options = {}) {
         super({
             ...options,
@@ -214,15 +221,68 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             },
             unload: (callback) => this.finish(callback),
             ready: async () => {
-                // On the slave of a redundant pair everything is loaded, but only the master writes the files. The slave
-                // remembers the last changes, as the master has them only in its memory
-                const pair = (0, redundancy_1.getPair)(this);
-                await pair?.rememberChanges?.();
-                await pair?.whenActive?.();
+                this.prepareStoreDir();
+                await this.prepareForPair();
                 await this.main();
             },
             message: (obj) => this.processMessage(obj),
         });
+        const answer = this.sendTo?.bind(this);
+        this.sendTo = ((to, ...args) => to === OTHER_HOST ? undefined : answer(to, ...args));
+    }
+    /** Get the whole path of the directory with the values, with a `/` at the end */
+    prepareStoreDir() {
+        this.config.storeDir ||= 'history';
+        this.config.storeDir = this.config.storeDir.replace(/\\/g, '/');
+        // remove last "/"
+        if (this.config.storeDir[this.config.storeDir.length - 1] === '/') {
+            this.config.storeDir = this.config.storeDir.substring(0, this.config.storeDir.length - 1);
+        }
+        if (this.config.storeDir[0] !== '/' && !this.config.storeDir.match(/^\w:\//)) {
+            this.config.storeDir = dataDir + this.config.storeDir;
+        }
+        this.config.storeDir += '/';
+    }
+    /**
+     * On both hosts of a redundant pair the instance writes its own files all the time. Only if both have the same
+     * directory on a network drive, the master alone does it. The slave remembers the last changes then, as the master
+     * has them only in its memory. Without a pair there is nothing to do
+     */
+    async prepareForPair() {
+        const pair = (0, redundancy_1.getPair)(this);
+        const isInPair = pair?.role === 'master' || pair?.role === 'slave';
+        this.isOwnDirectory =
+            isInPair &&
+                !!pair.syncRecords &&
+                (!(0, networkDrive_1.isOnNetworkDrive)(`${this.config.storeDir}file`) || !!pair.isHostSpecific?.('storeDir'));
+        if (this.isOwnDirectory) {
+            if (pair?.role === 'slave') {
+                pair.receiveCommands?.();
+                this.log.info('This host is the slave of the redundant pair and writes its own files too');
+            }
+            return;
+        }
+        await pair?.rememberChanges?.();
+        await pair?.whenActive?.();
+    }
+    /**
+     * Do what the instance on the other host of a redundant pair was told
+     *
+     * @param change the message
+     * @param change.command its command
+     * @param change.message its data
+     */
+    async applyChange({ command, message }) {
+        if (command === 'deleteDatapoints') {
+            for (const id of message) {
+                this._delete(id, { mode: 'all' });
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            await this.removeEmptyDays((0, recordStore_1.getDays)(this.config.storeDir).map(day => `${this.config.storeDir}${day}`));
+        }
+        else {
+            this.processMessage({ command, message, from: OTHER_HOST });
+        }
     }
     parseStateConfig(customConfig) {
         if (!customConfig.maxLength && customConfig.maxLength !== '0' && customConfig.maxLength !== 0) {
@@ -430,6 +490,10 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             void this.storingRemembered.then(() => this.processMessage(msg));
             return;
         }
+        const change = this.isOwnDirectory && msg.from !== OTHER_HOST ? (0, recordStore_1.getChange)(msg.command, msg.message) : null;
+        if (change) {
+            (0, redundancy_1.getPair)(this)?.changeRecords?.(change);
+        }
         if (msg.command === 'help') {
             // what the instance answers, for AI agents and script authors
             if (msg.callback) {
@@ -558,7 +622,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         //start
         // set default history if not yet set
         const systemConfig = await this.getForeignObjectAsync('system.config');
-        if (systemConfig && !systemConfig.common?.defaultHistory) {
+        if (systemConfig && !systemConfig.common?.defaultHistory && (0, redundancy_1.getPair)(this)?.role !== 'slave') {
             systemConfig.common.defaultHistory = this.namespace;
             try {
                 await this.setForeignObject('system.config', systemConfig);
@@ -568,19 +632,9 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 this.log.error(`Cannot set default history instance: ${err}`);
             }
         }
-        this.config.storeDir ||= 'history';
-        this.config.storeDir = this.config.storeDir.replace(/\\/g, '/');
         if (this.config.writeNulls === undefined) {
             this.config.writeNulls = true;
         }
-        // remove last "/"
-        if (this.config.storeDir[this.config.storeDir.length - 1] === '/') {
-            this.config.storeDir = this.config.storeDir.substring(0, this.config.storeDir.length - 1);
-        }
-        if (this.config.storeDir[0] !== '/' && !this.config.storeDir.match(/^\w:\//)) {
-            this.config.storeDir = dataDir + this.config.storeDir;
-        }
-        this.config.storeDir += '/';
         this.config.retention = parseInt(this.config.retention, 10) || 0;
         if (this.config.retention === -1) {
             // Custom timeframe
@@ -628,6 +682,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         else {
             this.config.round = null;
         }
+        const isNew = !(0, recordStore_1.getDays)(this.config.storeDir).length;
         try {
             // create directory
             if (!node_fs_1.default.existsSync(this.config.storeDir)) {
@@ -678,7 +733,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 this.subscribeAll = true;
                 this.subscribeForeignStates('*');
             }
-            const remembered = (0, redundancy_1.getPair)(this)?.takeChanges?.() ?? {};
+            const remembered = (!this.isOwnDirectory && (0, redundancy_1.getPair)(this)?.takeChanges?.()) || {};
             for (const id in this.history) {
                 const changes = remembered[this.history[id].realId];
                 if (changes) {
@@ -688,6 +743,15 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             this.storingRemembered = this.storeAllRemembered().finally(() => (this.storingRemembered = null));
             if (this.config.writeNulls) {
                 this.writeNulls();
+            }
+            if (this.isOwnDirectory) {
+                (0, redundancy_1.getPair)(this)?.syncRecords?.(new recordStore_1.HistoryRecordStore({
+                    storeDir: this.config.storeDir,
+                    isNew,
+                    getBuffers: () => this.history,
+                    process: change => this.applyChange(change),
+                    log: this.log,
+                }));
             }
             // store all buffered data every 10 minutes to not lose the data
             this.bufferChecker = setInterval(() => this.storeCached(), STORE_INTERVAL);
@@ -1114,7 +1178,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             if (!node_fs_1.default.existsSync(this.config.storeDir + day)) {
                 node_fs_1.default.mkdirSync(this.config.storeDir + day);
             }
-            node_fs_1.default.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+            (0, historyFile_1.writeEntries)(file, data);
         }
         catch (ex) {
             this.log.error(`Cannot store file ${file}: ${ex}`);
@@ -1813,7 +1877,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                         }
                         if (found) {
                             // save file
-                            node_fs_1.default.writeFileSync(file, JSON.stringify(res, null, 2), 'utf8');
+                            (0, historyFile_1.writeEntries)(file, res);
                         }
                     }
                     catch (error) {
@@ -1922,7 +1986,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                     if (found) {
                         // save file
                         if (res.length) {
-                            node_fs_1.default.writeFileSync(entry.file, JSON.stringify(res, null, 2), 'utf8');
+                            (0, historyFile_1.writeEntries)(entry.file, res);
                         }
                         else {
                             // delete file if no data
@@ -2482,6 +2546,23 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         }
     }
     /**
+     * A day directory without files is of no use any more
+     *
+     * @param dirs the directories that may be empty
+     */
+    async removeEmptyDays(dirs) {
+        for (const dir of dirs) {
+            try {
+                if (!(await node_fs_1.default.promises.readdir(dir)).length) {
+                    await node_fs_1.default.promises.rmdir(dir);
+                }
+            }
+            catch {
+                // the directory is used again or is already gone
+            }
+        }
+    }
+    /**
      * Answer `cleanupOrphaned`: remove the stored values of datapoints nobody logs any more.
      *
      * Without `confirm: true` nothing is deleted and the answer only reports what a confirmed run
@@ -2536,18 +2617,12 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                     failed.push(victim.id);
                 }
             }
-            // a day directory without files is of no use any more
-            for (const dir of dirs) {
-                try {
-                    if (!(await node_fs_1.default.promises.readdir(dir)).length) {
-                        await node_fs_1.default.promises.rmdir(dir);
-                    }
-                }
-                catch {
-                    // the directory is used again or is already gone
-                }
-            }
+            await this.removeEmptyDays(dirs);
             const removed = victims.filter(victim => !failed.includes(victim.id));
+            if (this.isOwnDirectory && removed.length) {
+                const message = removed.map(({ id }) => id);
+                (0, redundancy_1.getPair)(this)?.changeRecords?.({ command: 'deleteDatapoints', message });
+            }
             const deleted = {
                 datapoints: removed.length,
                 values: removed.reduce((sum, victim) => sum + victim.count, 0),

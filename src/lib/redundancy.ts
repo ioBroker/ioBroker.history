@@ -1,7 +1,8 @@
 /**
  * An instance collects values in the memory before it writes them. In a redundant pair of js-controller they would be
- * lost if the master fails. So the instance on the slave remembers the changes of the last minutes, and stores what is
- * missing as soon as its host is the master.
+ * lost if the master fails. So the instances on both hosts write their own files, see `recordStore.ts`. If both have the
+ * same directory on a network drive, only the master writes, and the instance on the slave remembers the changes of the
+ * last minutes, and stores what is missing as soon as its host is the master.
  */
 
 /** The last changes of a state, from js-controller */
@@ -12,6 +13,42 @@ export interface RememberedChanges {
     states: ioBroker.State[];
     /** The last change before `since`. Missing if this host has not seen one */
     before?: ioBroker.State;
+}
+
+/** The values of a state, for the other host */
+export interface RecordedSeries {
+    /** ID, it is the same on both hosts */
+    id: string;
+    /** Everything else that is needed to store the values */
+    [attribute: string]: unknown;
+}
+
+/** One of its values */
+export interface RecordedValue {
+    /** Time in ms */
+    ts: number;
+    /** Everything else that is stored with it */
+    [attribute: string]: unknown;
+}
+
+/** Access to the values of this host, see js-controller */
+export interface RecordStore {
+    /** Get all states with values */
+    getSeries(): Promise<RecordedSeries[]>;
+    /** Get values in the order of their time, for the other host */
+    read(id: string, start: number, end: number, limit: number): Promise<RecordedValue[]>;
+    /** Store values of the other host, if they are not there yet */
+    write(series: RecordedSeries, values: RecordedValue[]): Promise<void>;
+    /** Until when all values are stored */
+    getStoredUntil(): number;
+    /** From when on this host has all values after its start */
+    getCompleteFrom?(): number;
+    /** Whether there were no files at the start, so everything is missing */
+    isNew?(): boolean;
+    /** Called before the first values of a state are written */
+    beforeFill?(series: RecordedSeries, start: number, end: number): Promise<void>;
+    /** Do a change of the other host */
+    applyChange?(change: any): Promise<void>;
 }
 
 /** The part of `adapter.redundancy` that is used here. The types of js-controller do not have it yet */
@@ -28,6 +65,14 @@ export interface PairInfo {
     rememberChanges?: () => Promise<void>;
     /** Get them, per ID of the state */
     takeChanges?: () => Record<string, RememberedChanges>;
+    /** Whether both hosts have another value for a setting */
+    isHostSpecific?: (setting: string) => boolean;
+    /** Start the containers of this instance on the slave too */
+    startContainers?: () => Promise<void>;
+    /** Get the values of the times this host was off from the other one, if both have files of their own */
+    syncRecords?: (store: RecordStore) => void;
+    /** Tell the other host a change that only the instance on the master knows */
+    changeRecords?: (change: unknown) => void;
 }
 
 /** What to do with the remembered changes of a state */
