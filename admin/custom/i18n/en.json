@@ -51,7 +51,7 @@
     "history_range_all": "All values",
     "history_range_end": "To",
     "history_range_month": "Last 30 days",
-    "history_range_start": "From",
+    "history_range_start": "Start time",
     "history_range_year": "Last 365 days",
     "history_refresh": "Refresh",
     "history_save": "Save",
