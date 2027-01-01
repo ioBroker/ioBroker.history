@@ -30,7 +30,7 @@
     "Write NULL values on start/stop boundaries": "在开始和停止时写入 null 值",
     "aliasId": "别名 ID",
     "blockTime": "记录一个值后，在此时间内忽略所有新值。0 = 关闭。",
-    "debounce": "忽略变化，直到值在 X 毫秒内保持不变",
+    "debounce": "值在此时间内未变化后才会被记录。0 = 关闭。",
     "ignore values above x": "忽略高于此值的值",
     "ignore values below x": "忽略低于此值的值",
     "ignore values below zero": "忽略小于 0 的值",

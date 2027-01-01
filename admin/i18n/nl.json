@@ -30,7 +30,7 @@
     "Write NULL values on start/stop boundaries": "null-waarden schrijven bij start en stop",
     "aliasId": "Alias-ID",
     "blockTime": "Nadat een waarde is vastgelegd, worden alle nieuwe waarden gedurende deze tijd genegeerd. 0 = uit.",
-    "debounce": "Wijzigingen negeren totdat de waarde X milliseconden ongewijzigd blijft",
+    "debounce": "Een waarde wordt pas vastgelegd als deze gedurende deze tijd niet is gewijzigd. 0 = uit.",
     "ignore values above x": "Waarden negeren boven",
     "ignore values below x": "Waarden negeren onder",
     "ignore values below zero": "Waarden onder 0 negeren",

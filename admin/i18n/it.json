@@ -30,7 +30,7 @@
     "Write NULL values on start/stop boundaries": "Scrivi valori null all'avvio e all'arresto",
     "aliasId": "ID alias",
     "blockTime": "Dopo la registrazione di un valore, tutti i nuovi valori vengono ignorati per questo tempo. 0 = disattivato.",
-    "debounce": "Ignora le modifiche finché il valore non resta invariato per X millisecondi",
+    "debounce": "Un valore viene registrato solo dopo che è rimasto invariato per questo tempo. 0 = disattivato.",
     "ignore values above x": "Ignora i valori superiori a",
     "ignore values below x": "Ignora i valori inferiori a",
     "ignore values below zero": "Ignora i valori inferiori a 0",
