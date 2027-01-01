@@ -164,11 +164,14 @@ describe('Test redundancy: takeover', function () {
     /** Store what js-controller has copied from the former master */
     function writeFiles(values: [ts: number, val: number | null][]): void {
         former = values.filter(([ts]) => ts2day(ts) >= ts2day(now - 24 * 60 * MINUTE));
+        const files = new Map<string, { ts: number; val: number | null; q: number }[]>();
         for (const [ts, val] of values) {
             const file = getFilenameForID(`${storeDir}/`, ts2day(ts), ID);
+            files.set(file, [...(files.get(file) || []), { ts, val, q: val === null ? 0x40 : 0 }]);
+        }
+        for (const [file, entries] of files) {
             fs.mkdirSync(path.dirname(file), { recursive: true });
-            const entries = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
-            fs.writeFileSync(file, JSON.stringify([...entries, { ts, val, q: val === null ? 0x40 : 0 }]));
+            fs.writeFileSync(file, JSON.stringify(entries));
         }
     }
 
