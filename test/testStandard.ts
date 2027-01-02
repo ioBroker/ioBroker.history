@@ -100,6 +100,25 @@ describe('Test the standard commands aggregate and lastChange', function () {
         assert.deepStrictEqual(answer, { value: 10 + 15 + 0 + 7, count: 4, unit: 'kWh' });
     });
 
+    it('takes a small fall of a counter as a difference, not as a new start', async function () {
+        const delta = async (...vals: number[]): Promise<unknown> => {
+            const values = vals.map((val, i) => ({ ts: DAY + (i - 1) * H, val }));
+            return (await aggregate({ id: 'energy', fn: 'delta', ...day }, source(values, 'Wh'), NOW)).value;
+        };
+        // the decimals are lost after a restart of the device
+        assert.strictEqual(await delta(1234567.605, 1234567.605, 1234567, 1234567.211, 1234569.605), 2);
+        // the noise of a mean
+        assert.strictEqual(await delta(98765.54200000002, 98765.542, 98766.542), 1);
+        // the reading was corrected
+        assert.strictEqual(await delta(1000, 990, 1010), 10);
+        // new starts: at 0, and with a first value that is already higher
+        assert.strictEqual(await delta(10, 12, 0, 3, 1, 2), 2 + 0 + 3 + 1 + 1);
+        assert.strictEqual(await delta(500, 200, 210), 200 + 10);
+        // a balance of import and export can be negative
+        assert.strictEqual(await delta(-10, -12, -5), 5);
+        assert.strictEqual(await delta(2, -1, -3), -5);
+    });
+
     it('integrates in value × hours from start on, the value before start held', async function () {
         const power = source(
             [
