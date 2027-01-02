@@ -791,7 +791,7 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
                     ))}
                     {!points.length && !this.state.loadingPoints ? (
                         <Typography style={{ padding: 16, opacity: 0.7 }}>
-                            {I18n.t(this.state.filter ? 'history_no_data' : 'history_no_datapoints')}
+                            {I18n.t(this.state.filter ? 'history_stats_no_match' : 'history_no_datapoints')}
                         </Typography>
                     ) : null}
                 </List>

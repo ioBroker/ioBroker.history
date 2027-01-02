@@ -1762,4 +1762,51 @@ export function register(
             all.slice(2495),
         );
     });
+
+    it(`Test ${adapterShortName}: A lower limit of 0 filters and the datapoint round is used by getHistory`, async function () {
+        this.timeout(15000);
+
+        const id = `${instanceName}.testValueLimitZero-${Date.now()}`;
+        const send = (command: string, message: any): Promise<any> =>
+            new Promise(resolve => sendTo(instanceName, command, message, resolve));
+
+        await objects.setObjectAsync(id, { type: 'state', common: { type: 'number', role: 'state' }, native: {} });
+        // the texts as the admin dialog stores them, '0' also for the migrated "ignore values below zero"
+        const enabled = await send('enableHistory', {
+            id,
+            options: {
+                changesOnly: false,
+                debounceTime: 0,
+                blockTime: 0,
+                ignoreBelowNumber: '0',
+                ignoreBelowZero: true,
+                round: '1',
+                aliasId: `${id}-alias`,
+            },
+        });
+        assert.strictEqual(enabled.success, true);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+
+        const start = Date.now() - 1000;
+        for (const [i, val] of [-1, 0, 1.234, -0.5, 2.26].entries()) {
+            await states.setStateAsync(id, { val, ack: true, ts: start + 100 + i * 100 });
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+
+        // by the real ID: the round is looked up after the alias is resolved
+        const history = await send('getHistory', { id, options: { start, end: Date.now(), aggregate: 'none' } });
+        assert.deepStrictEqual(
+            history.result.map((e: any) => e.val),
+            [0, 1.2, 2.3],
+        );
+
+        const unrounded = await send('getHistory', {
+            id: `${id}-alias`,
+            options: { start, end: Date.now(), aggregate: 'none', round: 3 },
+        });
+        assert.deepStrictEqual(
+            unrounded.result.map((e: any) => e.val),
+            [0, 1.234, 2.26],
+        );
+    });
 }

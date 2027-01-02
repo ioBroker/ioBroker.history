@@ -12,6 +12,7 @@ const help_1 = require("./lib/help");
 const rawEntries_1 = require("./lib/rawEntries");
 const standardHistory_1 = require("./lib/standardHistory");
 const deleteRequests_1 = require("./lib/deleteRequests");
+const values_1 = require("./lib/values");
 const statistics_1 = require("./lib/statistics");
 const dataDir = (0, adapter_core_1.getAbsoluteDefaultDataDir)();
 /** How often the info about queued history requests may be logged (ms) */
@@ -242,7 +243,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         if (customConfig.changesRelogInterval !== undefined &&
             customConfig.changesRelogInterval !== null &&
             customConfig.changesRelogInterval !== '') {
-            customConfig.changesRelogInterval = parseInt(customConfig.changesRelogInterval, 10) || 0;
+            customConfig.changesRelogInterval = (0, values_1.parseRelogInterval)(customConfig.changesRelogInterval);
         }
         else {
             customConfig.changesRelogInterval = this.config.changesRelogInterval;
@@ -259,12 +260,12 @@ class HistoryAdapter extends adapter_core_1.Adapter {
         if (customConfig.ignoreAboveNumber !== undefined &&
             customConfig.ignoreAboveNumber !== null &&
             customConfig.ignoreAboveNumber !== '') {
-            customConfig.ignoreAboveNumber = parseFloat(customConfig.ignoreAboveNumber) || null;
+            customConfig.ignoreAboveNumber = (0, values_1.parseLimit)(customConfig.ignoreAboveNumber);
         }
         if (customConfig.ignoreBelowNumber !== undefined &&
             customConfig.ignoreBelowNumber !== null &&
             customConfig.ignoreBelowNumber !== '') {
-            customConfig.ignoreBelowNumber = parseFloat(customConfig.ignoreBelowNumber) || null;
+            customConfig.ignoreBelowNumber = (0, values_1.parseLimit)(customConfig.ignoreBelowNumber);
         }
         else if (customConfig.ignoreBelowZero === 'true' || customConfig.ignoreBelowZero === true) {
             customConfig.ignoreBelowNumber = 0;
@@ -548,12 +549,7 @@ class HistoryAdapter extends adapter_core_1.Adapter {
             // Custom timeframe
             this.config.retention = (parseInt(this.config.customRetentionDuration, 10) || 0) * 24 * 60 * 60;
         }
-        if (this.config.changesRelogInterval !== null && this.config.changesRelogInterval !== undefined) {
-            this.config.changesRelogInterval = parseInt(this.config.changesRelogInterval, 10);
-        }
-        else {
-            this.config.changesRelogInterval = 0;
-        }
+        this.config.changesRelogInterval = (0, values_1.parseRelogInterval)(this.config.changesRelogInterval);
         if (this.config.changesMinDelta !== null && this.config.changesMinDelta !== undefined) {
             this.config.changesMinDelta = parseFloat(this.config.changesMinDelta.toString().replace(/,/g, '.'));
         }
@@ -1238,19 +1234,22 @@ class HistoryAdapter extends adapter_core_1.Adapter {
                 options.count = 500;
             }
         }
+        // parseStateConfig() defaults the round of a datapoint to the one of the instance
+        const configuredRound = this.history[this.aliasMap[options.id] || options.id]?.config?.round ?? this.config.round;
+        const defaultRound = typeof configuredRound === 'number' ? configuredRound : undefined;
         if (msg.message.options.round !== null &&
             msg.message.options.round !== undefined &&
             msg.message.options.round !== '') {
             msg.message.options.round = parseInt(msg.message.options.round, 10);
             if (!isFinite(msg.message.options.round) || msg.message.options.round < 0) {
-                options.round = this.config.round;
+                options.round = defaultRound;
             }
             else {
                 options.round = Math.pow(10, parseInt(msg.message.options.round, 10));
             }
         }
         else {
-            options.round = this.config.round;
+            options.round = defaultRound;
         }
         try {
             if (options.start && typeof options.start !== 'number') {
