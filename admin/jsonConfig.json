@@ -103,7 +103,9 @@
           "md": 4,
           "lg": 4,
           "label": "log changes interval(s)",
-          "help": "0 = disable"
+          "help": "0 = disable",
+          "min": 0,
+          "max": 2147483
         },
         "changesMinDelta": {
           "type": "number",

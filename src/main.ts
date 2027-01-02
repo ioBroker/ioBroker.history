@@ -7,6 +7,7 @@ import { COMMANDS, HELP } from './lib/help';
 import { readRawEntries } from './lib/rawEntries';
 import { aggregate, lastChange, type StandardAnswer, type ValueSource } from './lib/standardHistory';
 import { deleteRangeProblem, parseDeleteRequests, type DeleteRange } from './lib/deleteRequests';
+import { parseLimit, parseRelogInterval } from './lib/values';
 import type { HistoryAdapterConfig, InternalHistoryOptions, IobDataEntry } from './lib/types';
 import {
     classifyDatapoint,
@@ -319,7 +320,7 @@ class HistoryAdapter extends Adapter {
             customConfig.changesRelogInterval !== null &&
             customConfig.changesRelogInterval !== ''
         ) {
-            customConfig.changesRelogInterval = parseInt(customConfig.changesRelogInterval as string, 10) || 0;
+            customConfig.changesRelogInterval = parseRelogInterval(customConfig.changesRelogInterval);
         } else {
             customConfig.changesRelogInterval = this.config.changesRelogInterval;
         }
@@ -340,14 +341,14 @@ class HistoryAdapter extends Adapter {
             customConfig.ignoreAboveNumber !== null &&
             customConfig.ignoreAboveNumber !== ''
         ) {
-            customConfig.ignoreAboveNumber = parseFloat(customConfig.ignoreAboveNumber as string) || null;
+            customConfig.ignoreAboveNumber = parseLimit(customConfig.ignoreAboveNumber);
         }
         if (
             customConfig.ignoreBelowNumber !== undefined &&
             customConfig.ignoreBelowNumber !== null &&
             customConfig.ignoreBelowNumber !== ''
         ) {
-            customConfig.ignoreBelowNumber = parseFloat(customConfig.ignoreBelowNumber as string) || null;
+            customConfig.ignoreBelowNumber = parseLimit(customConfig.ignoreBelowNumber);
         } else if (customConfig.ignoreBelowZero === 'true' || customConfig.ignoreBelowZero === true) {
             customConfig.ignoreBelowNumber = 0;
         }
@@ -648,11 +649,7 @@ class HistoryAdapter extends Adapter {
             this.config.retention = (parseInt(this.config.customRetentionDuration as string, 10) || 0) * 24 * 60 * 60;
         }
 
-        if (this.config.changesRelogInterval !== null && this.config.changesRelogInterval !== undefined) {
-            this.config.changesRelogInterval = parseInt(this.config.changesRelogInterval as string, 10);
-        } else {
-            this.config.changesRelogInterval = 0;
-        }
+        this.config.changesRelogInterval = parseRelogInterval(this.config.changesRelogInterval);
 
         if (this.config.changesMinDelta !== null && this.config.changesMinDelta !== undefined) {
             this.config.changesMinDelta = parseFloat(this.config.changesMinDelta.toString().replace(/,/g, '.'));
@@ -1468,6 +1465,11 @@ class HistoryAdapter extends Adapter {
             }
         }
 
+        // parseStateConfig() defaults the round of a datapoint to the one of the instance
+        const configuredRound =
+            this.history[this.aliasMap[options.id] || options.id]?.config?.round ?? this.config.round;
+        const defaultRound = typeof configuredRound === 'number' ? configuredRound : undefined;
+
         if (
             msg.message.options.round !== null &&
             msg.message.options.round !== undefined &&
@@ -1475,12 +1477,12 @@ class HistoryAdapter extends Adapter {
         ) {
             msg.message.options.round = parseInt(msg.message.options.round, 10);
             if (!isFinite(msg.message.options.round) || msg.message.options.round < 0) {
-                options.round = this.config.round as number;
+                options.round = defaultRound;
             } else {
                 options.round = Math.pow(10, parseInt(msg.message.options.round, 10));
             }
         } else {
-            options.round = this.config.round as number;
+            options.round = defaultRound;
         }
 
         try {

@@ -32,6 +32,7 @@ This adapter saves state history in a two-staged process.
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Documentation: described all options of `enableHistory`, `debounce` replaced with `debounceTime`/`blockTime` (#338)
+* (@Apollon77) Fixed: an "Ignore values below/above" limit of 0 now filters values (also for the migrated "Ignore values below zero" option), getHistory uses the rounding set for the datapoint, the interval for recording unchanged values again is limited to 2147483 seconds, and the data browser shows "No datapoint matches the filter" when the filter matches nothing
 
 ### 5.5.0 (2026-11-23)
 * (@GermanBluefox) Added the standard commands of the shared catalog: history.aggregate (one number for a period: min, max, avg, sum, count, delta, first, last, integral, duration) and history.lastChange; getHistory is marked as history.getHistory
