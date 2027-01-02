@@ -189,6 +189,19 @@
       "config": "json",
       "custom": "json"
     },
+    "redundancy": {
+      "supportedModes": [
+        "cold",
+        "warm"
+      ],
+      "mode": "warm",
+      "hostSpecific": [
+        "storeDir"
+      ],
+      "ownFiles": [
+        "history"
+      ]
+    },
     "connectionType": "none",
     "dataSource": "push",
     "tier": 1,
