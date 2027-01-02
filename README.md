@@ -39,7 +39,7 @@ js-controller keeps the files of both hosts the same: if a host was off, the ins
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 5.6.0 (2027-01-02)
 * (@Apollon77) Revised all texts and the translations
 * (@GermanBluefox) Documentation: described all options of `enableHistory`, `debounce` replaced with `debounceTime`/`blockTime` (#338)
 * (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds
@@ -65,9 +65,6 @@ js-controller keeps the files of both hosts the same: if a host was off, the ins
 * (@GermanBluefox) `getHistory` accepts `intervalBorders`: the client can send the borders of the intervals itself, e.g. the local days of a chart. With `count` or `step` every interval after a switch of the daylight saving time ended an hour away from the midnight, so a value written at 23:59:59 was shown on the next day (ioBroker/ioBroker.echarts#1311)
 * (@GermanBluefox) The number of parallel history queries can be limited now (default: 3). Further queries are queued (#536)
 * (@GermanBluefox) Updated packages
-
-### 5.1.2 (2026-10-23)
-* (@GermanBluefox) The timed relog (`changesRelogInterval`) starts right after the adapter start also when "Write NULL values on start/stop boundaries" (`writeNulls`) is off, not only with the first update of the state
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 
