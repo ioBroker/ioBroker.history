@@ -39,6 +39,9 @@ js-controller keeps the files of both hosts the same: if a host was off, the ins
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (@GermanBluefox) `aggregate` with `fn: "delta"` does not take every small fall of a counter as a new start anymore: a device that lost the decimals after a restart (1234567.605 → 1234567) added its whole reading
+
 ### 5.6.0 (2027-01-02)
 * (@Apollon77) Revised all texts and the translations
 * (@GermanBluefox) Documentation: described all options of `enableHistory`, `debounce` replaced with `debounceTime`/`blockTime` (#338)

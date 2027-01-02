@@ -166,13 +166,16 @@ function compute(
             return { value: count };
         }
         case 'delta': {
-            // how much a counter rose: a value below the one before is a reset, it rose from 0 to this value
+            // How much a counter rose. Below half of the value before, it started anew and rose from 0 to this value.
+            // A smaller fall is no new start, and the difference counts: many devices lose the decimals after a restart
+            // (1234567.605 -> 1234567), and a mean can differ in the last digit.
             const series = (before ? [before, ...values] : values)
                 .map(v => toNumber(v.val))
                 .filter((n): n is number => n !== null);
             let rise = 0;
             for (let i = 1; i < series.length; i++) {
-                rise += series[i] >= series[i - 1] ? series[i] - series[i - 1] : series[i];
+                const anew = series[i] >= 0 && series[i] < series[i - 1] / 2;
+                rise += anew ? series[i] : series[i] - series[i - 1];
             }
             return { value: series.length ? round(rise) : null };
         }
