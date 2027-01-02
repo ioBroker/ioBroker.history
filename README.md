@@ -31,6 +31,7 @@ This adapter saves state history in a two-staged process.
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@Apollon77) Revised all texts and the translations
 * (@GermanBluefox) Documentation: described all options of `enableHistory`, `debounce` replaced with `debounceTime`/`blockTime` (#338)
 
 ### 5.5.0 (2026-11-23)
