@@ -49,7 +49,7 @@
     "history_page": "%s - %s of %s",
     "history_quality": "Quality",
     "history_range_all": "All values",
-    "history_range_end": "To",
+    "history_range_end": "End time",
     "history_range_month": "Last 30 days",
     "history_range_start": "Start time",
     "history_range_year": "Last 365 days",
